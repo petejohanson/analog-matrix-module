@@ -236,6 +236,9 @@ static int zkem_pm_action(const struct device *dev, enum pm_device_action action
 
 #endif //  IS_ENABLED(CONFIG_PM_DEVICE)
 
+#define ADV_FEAT_CHILD(n)  \
+	ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME_DEFINE(DT_PROP_BY_IDX(n, pos_a, 0), DT_PROP_BY_IDX(n, pos_a, 1), DT_PROP_BY_IDX(n, pos_b, 0), DT_PROP_BY_IDX(n, pos_b, 1), DT_ENUM_IDX(n, tie_mode))
+
 #define ZKEM_GPIO_DT_SPEC_ELEM(n, prop, idx) GPIO_DT_SPEC_GET_BY_IDX(n, prop, idx),
 #define ZKHM_ADC_DT_SPEC_ELEM(n, prop, idx) ADC_DT_SPEC_GET_BY_IDX(n, idx),
 
@@ -245,7 +248,8 @@ static int zkem_pm_action(const struct device *dev, enum pm_device_action action
 
 #define FOREACH_STROBE_CALIB_ENTRY(n, prop, idx)                                                   \
     {.avg_low = DT_PROP_BY_IDX(n, precalib_avg_lows, idx),                                         \
-     .avg_high = DT_PROP_BY_IDX(n, precalib_avg_highs, idx)}
+     .avg_high = DT_PROP_BY_IDX(n, precalib_avg_highs, idx), \
+     COND_CODE_1(DT_NODE_HAS_PROP(n, precalib_noises), (.noise = DT_PROP_BY_IDX_OR(n, precalib__noises, idx, 0)), ())}
 
 #define ZKEM_INIT(n)                                                                               \
     PM_DEVICE_DT_INST_DEFINE(n, zkem_pm_action);                                                   \
@@ -274,6 +278,9 @@ static int zkem_pm_action(const struct device *dev, enum pm_device_action action
     BUILD_ASSERT(DT_INST_PROP(n, trigger_percentage) > 10 &&                                       \
                      DT_INST_PROP(n, trigger_percentage) < 90,                                     \
                  "trigger-percentage must be between 10 and 95");                                  \
+		 static const struct zmk_analog_matrix_adv_feat adv_feats_##n[] = { \
+			 DT_INST_FOREACH_CHILD_STATUS_OKAY_SEP(n, ADV_FEAT_CHILD, (,)) \
+		 }; \
     static const struct kscan_he_matrix_config kscan_he_matrix_config##n = {                       \
         .common = {.selects_len = DT_INST_PROP_LEN(n, select_gpios),                               \
                    .inputs_len = DT_INST_PROP_LEN(n, io_channels),                                 \
@@ -283,6 +290,8 @@ static int zkem_pm_action(const struct device *dev, enum pm_device_action action
                    .read = read_raw_matrix_state,                                                  \
                    .scan = scan_raw_values,                                                        \
                    .input_resolution = zmk_kscan_he_matrix_input_resolution,                       \
+		   .adv_feats = adv_feats_##n, \
+		   .adv_feats_len = ARRAY_SIZE(adv_feats_##n), \
                    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, channel_select_masks),                     \
                                (.input_select_masks = input_select_masks_##n, ), ())               \
                        .active_polling_interval_ms =                                               \

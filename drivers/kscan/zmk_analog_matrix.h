@@ -21,6 +21,43 @@ typedef void (*zmk_analog_matrix_value_cb_t)(const struct device *dev, uint8_t s
 typedef void (*zmk_analog_matrix_scan_cb_t)(const struct device *dev,
                                             zmk_analog_matrix_value_cb_t cb, void *user_data);
 
+struct zmk_analog_matrix_adv_feat {
+    enum {
+        ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME,
+    } type;
+
+    union {
+        struct zmk_analog_matrix_adv_feat_thunderdome {
+            uint8_t a_input;
+            uint8_t a_select;
+            uint8_t b_input;
+            uint8_t b_select;
+            /* The enum order here needs to match the dts bindings for this compat */
+            enum {
+                ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME_TIE_MODE_BOTH,
+                ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME_TIE_MODE_NEITHER,
+            } tie_mode;
+        } thunderdome;
+    } value;
+};
+
+#define ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME_DEFINE(_a_input, _a_select, _b_input, _b_select,    \
+                                                      _tie_mode)                                   \
+    {                                                                                              \
+        .type = ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME,                                            \
+        .value =                                                                                   \
+            {                                                                                      \
+                .thunderdome =                                                                     \
+                    {                                                                              \
+                        .a_input = _a_input,                                                       \
+                        .a_select = _a_select,                                                     \
+                        .b_input = _b_input,                                                       \
+                        .b_select = _b_select,                                                     \
+                        .tie_mode = _tie_mode,                                                     \
+                    },                                                                             \
+            },                                                                                     \
+    }
+
 struct zmk_analog_matrix_common_cfg {
     const uint8_t inputs_len;
     const uint8_t selects_len;
@@ -33,6 +70,9 @@ struct zmk_analog_matrix_common_cfg {
     const int high_threshold_noise_mult;
 
     const uint16_t active_polling_interval_ms;
+
+    size_t adv_feats_len;
+    const struct zmk_analog_matrix_adv_feat *adv_feats;
 
 #if IS_ENABLED(CONFIG_ZMK_ANALOG_MATRIX_DYNAMIC_POLL_RATE)
     const uint16_t idle_polling_interval_ms;

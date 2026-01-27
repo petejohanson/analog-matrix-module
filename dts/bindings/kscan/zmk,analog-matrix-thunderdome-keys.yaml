@@ -1,0 +1,25 @@
+
+# Copyright (c) 2020, The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Analog matrix thunderdome mode for two keys
+
+compatible: "zmk,analog-matrix-thunderdome-keys"
+
+on-bus: kscan
+
+include: "base.yaml"
+
+properties:
+  pos-a:
+    type: array
+    required: true
+  pos-b:
+    type: array
+    required: true
+  tie-mode:
+    type: string
+    default: "both"
+    enum:
+      - "both"
+      - "neither"

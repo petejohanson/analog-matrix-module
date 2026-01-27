@@ -34,11 +34,11 @@
 		skip-startup-calibration;
 		active-polling-interval-ms = <0>;
 
-		select-gpios = <&gpio0 0 0>, <&gpio0 1 0>;
+		select-gpios = <&gpio0 0 0>, <&gpio0 1 0>, <&gpio0 2 0>, <&gpio0 3 0>;
 		io-channels = <&adc0 0 &adc0 1>;
 
-		precalib-avg-highs = < 2913 2913 2900 2899 >;
-		precalib-avg-lows = < 0 0 0 0 >;
+		precalib-avg-highs = < 2913 2913 2900 2899 2913 2913 2900 2899 >;
+		precalib-avg-lows = < 0 0 0 0  0 0 0 0 >;
 
 	};
 };

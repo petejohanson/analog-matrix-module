@@ -5,6 +5,7 @@
  */
 
 #include "zmk_analog_matrix.h"
+#include <stdlib.h>
 
 #if IS_ENABLED(CONFIG_ZMK_ANALOG_MATRIX_SCAN_RATE_CALC)
 #include <zephyr/timing/timing.h>
@@ -318,7 +319,8 @@ static void calibrate(const struct device *dev) {
 #if IS_ENABLED(CONFIG_ZMK_ANALOG_MATRIX_VALUE_INVERSION)
                 if (high_check_val < calibration->avg_low &&
                     (calibration->avg_low - high_check_val) > required_gap) {
-                    LOG_DBG("Detected inverse polarity press during calibration. Switching polarity automatically to continue.");
+                    LOG_DBG("Detected inverse polarity press during calibration. Switching "
+                            "polarity automatically to continue.");
                     common_data->invert_values = !common_data->invert_values;
 
                     // Invert the existing calibration low values
@@ -407,56 +409,102 @@ static void calibrate(const struct device *dev) {
 
 #endif // IS_ENABLED(CONFIG_ZMK_ANALOG_MATRIX_CALIBRATOR)
 
-void analog_matrix_read_cb(const struct device *dev, uint8_t sel, uint8_t str, uint16_t val,
-                           void *user_data) {
-    const struct zmk_analog_matrix_common_cfg *cfg = dev->config;
-    struct zmk_analog_matrix_common_data *common_data = dev->data;
-
-    uint64_t *rows = (uint64_t *)user_data;
+// TODO: Cache these values?!
+static inline uint16_t hys_buffer_for_sel_input(const struct device *dev, uint8_t sel,
+                                                uint8_t input) {
     struct zmk_analog_matrix_calibration_entry *calibration =
-        zmk_analog_matrix_calibration_entry_for_sel_str(dev, sel, str);
-
-    bool prev = (common_data->matrix_state[str] & BIT(sel)) != 0;
-
-    val = normalize(val, calibration->avg_low, calibration->avg_high);
+        zmk_analog_matrix_calibration_entry_for_sel_str(dev, sel, input);
 
     uint32_t range = calibration->avg_high - calibration->avg_low;
-    uint16_t press_limit_raw =
-        calibration->avg_high -
-        (uint16_t)(MAX((range * cfg->trigger_percentage) / 100, calibration->noise));
-    uint16_t hys_buffer = MAX(range / 8, calibration->noise);
-    uint16_t press_limit = normalize(press_limit_raw, calibration->avg_low, calibration->avg_high);
-    uint16_t release_limit =
-        normalize(press_limit_raw - hys_buffer, calibration->avg_low, calibration->avg_high);
 
-    if (val > press_limit && !prev) {
-        LOG_DBG("%d,%d is active with %d versus %d - %d", str, sel, val, release_limit,
-                press_limit);
-        WRITE_BIT(rows[str], sel, 1);
-    } else if (prev && val < release_limit) {
-        LOG_DBG("%d,%d is released with %d versus %d - %d", str, sel, val, release_limit,
-                press_limit);
-        WRITE_BIT(rows[str], sel, 0);
-    } else {
-        WRITE_BIT(rows[str], sel, prev);
+    uint16_t val = MAX(range / 32, calibration->noise);
+
+    /* Scale the value to match the full normalized range */
+    uint16_t new_val = val * UINT16_MAX / range;
+    return new_val;
+}
+
+static void analog_matrix_read_cb(const struct device *dev, uint8_t sel, uint8_t input,
+                                  uint16_t val, void *user_data) {
+    const struct zmk_analog_matrix_common_cfg *cfg = dev->config;
+
+    uint16_t (*scan_data)[cfg->inputs_len][cfg->selects_len] =
+        (uint16_t (*)[cfg->inputs_len][cfg->selects_len])user_data;
+
+    (*scan_data)[input][sel] = val;
+}
+
+#ifdef CONFIG_ZMK_ANALOG_MATRIX_ADV_FEATURES
+
+static void process_adv_features(const struct device *dev, size_t selects,
+                                 uint16_t scan_data[][selects], uint64_t *rows) {
+    const struct zmk_analog_matrix_common_cfg *common_cfg = dev->config;
+
+    for (size_t i = 0; i < common_cfg->adv_feats_len; i++) {
+        switch (common_cfg->adv_feats[i].type) {
+        case ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME: {
+            const struct zmk_analog_matrix_adv_feat_thunderdome *tdome =
+                &common_cfg->adv_feats[i].value.thunderdome;
+
+            if (!(IS_BIT_SET(rows[tdome->a_input], tdome->a_select) &&
+                  IS_BIT_SET(rows[tdome->b_input], tdome->b_select))) {
+                continue;
+            }
+
+            uint16_t a = scan_data[tdome->a_input][tdome->a_select];
+            uint16_t b = scan_data[tdome->b_input][tdome->b_select];
+
+            uint16_t hys_buf = MAX(hys_buffer_for_sel_input(dev, tdome->a_select, tdome->a_input),
+                                   hys_buffer_for_sel_input(dev, tdome->a_select, tdome->a_input));
+
+            int32_t diff = a - b;
+
+            if (abs(diff) < hys_buf) {
+                if (tdome->tie_mode == ZMK_ANALOG_MATRIX_ADV_FEAT_THUNDERDOME_TIE_MODE_NEITHER) {
+                    WRITE_BIT(rows[tdome->a_input], tdome->a_select, 0);
+                    WRITE_BIT(rows[tdome->b_input], tdome->b_select, 0);
+                }
+
+                continue;
+            }
+
+            WRITE_BIT(rows[tdome->a_input], tdome->a_select, diff > 0);
+            WRITE_BIT(rows[tdome->b_input], tdome->b_select, diff < 0);
+
+            break;
+        }
+        default:
+            __ASSERT(0, "Unexpected adv feature type");
+            break;
+        }
     }
 }
+
+#endif /* CONFIG_ZMK_ANALOG_MATRIX_ADV_FEATURES */
 
 static void analog_matrix_read(const struct device *dev) {
     const struct zmk_analog_matrix_common_cfg *common_cfg = dev->config;
     struct zmk_analog_matrix_common_data *common_data = dev->data;
 
     uint64_t rows[common_cfg->inputs_len];
-
     for (int s = 0; s < common_cfg->inputs_len; s++) {
         rows[s] = 0;
+    }
+
+    uint16_t scan_data[common_cfg->inputs_len][common_cfg->selects_len];
+
+    for (int sel = 0; sel < common_cfg->selects_len; sel++) {
+        for (int input = 0; input < common_cfg->inputs_len; input++) {
+            scan_data[input][sel] = 0;
+        }
+        // memset(scan_data[i], 0, sizeof(uint16_t) * common_cfg->inputs_len);
     }
 
     if (common_cfg->power) {
         common_cfg->power(dev, true);
     }
 
-    common_cfg->scan(dev, analog_matrix_read_cb, rows);
+    common_cfg->scan(dev, analog_matrix_read_cb, &scan_data);
 
     if (common_cfg->power) {
         common_cfg->power(dev, false);
@@ -467,12 +515,55 @@ static void analog_matrix_read(const struct device *dev) {
     bool have_keys = false;
 #endif // IS_ENABLED(CONFIG_ZMK_ANALOG_MATRIX_DYNAMIC_POLL_RATE)
 
+    for (int input = 0; input < common_cfg->inputs_len; input++) {
+        for (int sel = 0; sel < common_cfg->selects_len; sel++) {
+            if (!zmk_analog_matrix_valid_sel_str(dev, sel, input, true)) {
+                continue;
+            }
+
+            uint16_t val = scan_data[input][sel];
+            struct zmk_analog_matrix_calibration_entry *calibration =
+                zmk_analog_matrix_calibration_entry_for_sel_str(dev, sel, input);
+
+            bool prev = (common_data->matrix_state[input] & BIT(sel)) != 0;
+
+            val = normalize(val, calibration->avg_low, calibration->avg_high);
+            scan_data[input][sel] = val;
+
+            uint32_t range = calibration->avg_high - calibration->avg_low;
+            uint16_t press_limit_raw =
+                calibration->avg_high -
+                (uint16_t)(MAX((range * common_cfg->trigger_percentage) / 100, calibration->noise));
+            uint16_t hys_buffer = MAX(range / 8, calibration->noise);
+            uint16_t press_limit =
+                normalize(press_limit_raw, calibration->avg_low, calibration->avg_high);
+            uint16_t release_limit = normalize(press_limit_raw - hys_buffer, calibration->avg_low,
+                                               calibration->avg_high);
+
+            if (val > press_limit && !prev) {
+                LOG_DBG("%d,%d is active with %d versus %d - %d", input, sel, val, release_limit,
+                        press_limit);
+                WRITE_BIT(rows[input], sel, 1);
+            } else if (prev && val < release_limit) {
+                LOG_DBG("%d,%d is released with %d versus %d - %d", input, sel, val, release_limit,
+                        press_limit);
+                WRITE_BIT(rows[input], sel, 0);
+            } else {
+                WRITE_BIT(rows[input], sel, prev);
+            }
+        }
+    }
+
+#ifdef CONFIG_ZMK_ANALOG_MATRIX_ADV_FEATURES
+    process_adv_features(dev, common_cfg->selects_len, scan_data, rows);
+#endif /* CONFIG_ZMK_ANALOG_MATRIX_ADV_FEATURES */
+
     uint64_t diffs[common_cfg->inputs_len];
     for (int s = 0; s < common_cfg->inputs_len; s++) {
         diffs[s] = rows[s] & common_data->matrix_state[s];
         if (rows[s] && rows[s] != common_data->matrix_state[s]) {
-            LOG_DBG("Initial press detected for %d/%lld", s,
-                    rows[s] ^ common_data->matrix_state[s]);
+            LOG_DBG("Initial press detected for %d/%lld/%lld/%lld", s, diffs[s], rows[s],
+                    common_data->matrix_state[s]);
         }
         common_data->matrix_state[s] = rows[s];
     }

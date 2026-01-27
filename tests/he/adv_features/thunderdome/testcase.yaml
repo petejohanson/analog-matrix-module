@@ -1,0 +1,7 @@
+tests:
+  matrix.analog.he.adv_feats.thunderdome:
+    tags:
+      - kscan
+      - drivers
+    integration_platforms:
+      - native_sim

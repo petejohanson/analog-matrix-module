@@ -6,6 +6,19 @@ config ZMK_ANALOG_MATRIX
 
 if ZMK_ANALOG_MATRIX
 
+config ZMK_ANALOG_MATRIX_ADV_FEATURES
+	bool "Advanced Features"
+	default y if DT_HAS_ZMK_ANALOG_MATRIX_THUNDERDOME_KEYS_ENABLED
+
+if ZMK_ANALOG_MATRIX_ADV_FEATURES
+
+config ZMK_ANALOG_MATRIX_ADV_FEATURE_THUNDERDOME
+	bool "Thunderdome Keys"
+	default y
+	depends on DT_HAS_ZMK_ANALOG_MATRIX_THUNDERDOME_KEYS_ENABLED
+
+endif # ZMK_ANALOG_MATRIX_ADV_FEATURES 
+
 config ZMK_ANALOG_MATRIX_CALIBRATOR
 	bool "Build in the calibrator needed for initial setup of the matrix"
 
