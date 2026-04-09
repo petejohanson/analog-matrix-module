@@ -50,4 +50,4 @@ jobs:
         env:
           DIR: ${{ github.workspace }}/analog-matrix-module
         run: |
-          west twister -p native_sim/native/64 -T ${DIR}/tests/ --extra-args EXTRA_ZEPHYR_MODULES=${DIR}
+          west twister -p native_sim/native/64 -T ${DIR}/tests/
